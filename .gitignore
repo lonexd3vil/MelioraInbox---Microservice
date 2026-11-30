@@ -1,0 +1,6 @@
+.env
+.env.local
+bin/
+tmp/
+*.log
+.DS_Store

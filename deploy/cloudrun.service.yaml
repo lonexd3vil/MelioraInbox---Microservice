@@ -1,0 +1,75 @@
+# Cloud Run service definition for Meliora Inbox.
+#
+#   gcloud run services replace deploy/cloudrun.service.yaml \
+#     --region europe-west1 --project YOUR_PROJECT
+#
+# Placeholders to replace: PROJECT, REGION, the image tag, and every value in
+# the env blocks. Secrets are references, never literals: create them with
+# `gcloud secrets create` first (see README §Deployment).
+#
+# Notes that are deliberate, not defaults:
+#   - minScale 0: an idle install must not keep an instance warm. Cold starts
+#     here are cheaper than waking the authority.
+#   - maxScale 4: protects Upstash from a retry storm; this service holds no
+#     state that needs many instances.
+#   - containerConcurrency 80: every request is a short Redis round trip.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: meliora-inbox
+  labels:
+    cloud.googleapis.com/location: REGION
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "4"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 30
+      containers:
+        - image: REGION-docker.pkg.dev/PROJECT/meliora/inbox:latest
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: ENV
+              value: production
+            - name: INBOX_BACKEND
+              value: upstash
+            - name: INBOX_TTL
+              value: 168h
+            - name: INBOX_MAX_EVENTS
+              value: "500"
+            - name: UPSTASH_REDIS_REST_URL
+              value: https://YOUR-DB.upstash.io
+            - name: INBOX_SHARED_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: meliora-inbox-secret
+                  key: latest
+            - name: UPSTASH_REDIS_REST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: meliora-inbox-redis-token
+                  key: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 2
+            failureThreshold: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 30
